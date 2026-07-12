@@ -52,6 +52,15 @@
 #ifndef __ASSEMBLER__
 #include <asm/reg.h>
 
+#ifdef CONFIG_KEXEC_HANDOVER
+#ifdef CONFIG_PPC64
+#include <asm/mmu.h>
+
+/* Highest address at which the next kernel can read KHO data early in boot */
+#define KHO_EARLY_ADDR_MAX	(ppc64_rma_size - 1)
+#endif /* CONFIG_PPC64 */
+#endif /* CONFIG_KEXEC_HANDOVER */
+
 typedef void (*crash_shutdown_t)(void);
 
 #ifdef CONFIG_KEXEC_CORE

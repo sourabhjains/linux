@@ -41,6 +41,10 @@
 #include "../kexec_internal.h"
 #include "kho_internal.h"
 
+#ifndef KHO_EARLY_ADDR_MAX
+#define KHO_EARLY_ADDR_MAX	ULONG_MAX
+#endif
+
 /*
  * This is the minimal alignment required by deferred struct page init.
  * deferred_init_memmap_chunk frees memory to the buddy allocator, which looks
@@ -77,6 +81,16 @@ static bool __init kho_bootmem_alignment_ok(void)
 
 /* The magic token for preserved pages */
 #define KHO_PAGE_MAGIC 0x4b484f50U /* ASCII for 'KHOP' */
+
+void * __init __weak kho_early_memremap(phys_addr_t phys, unsigned long size)
+{
+	return early_memremap(phys, size);
+}
+
+void __init __weak kho_early_memunmap(void *addr, unsigned long size)
+{
+	early_memunmap(addr, size);
+}
 
 /*
  * KHO uses page->private, which is an unsigned long, to store page metadata.
@@ -1936,9 +1950,32 @@ static void __init kho_account_incoming_bootmem(void)
 	}
 }
 
+/* Allocate a zeroed page which the next kernel can read early in boot */
+static __init struct page *kho_alloc_early_page(void)
+{
+	unsigned long end_pfn = PHYS_PFN(KHO_EARLY_ADDR_MAX) + 1;
+	unsigned long pfn;
+
+	if (end_pfn >= max_pfn)
+		return alloc_page(GFP_KERNEL | __GFP_ZERO);
+
+	for (pfn = end_pfn - 1; pfn; pfn--) {
+		if (!pfn_to_online_page(pfn))
+			continue;
+		if (!alloc_contig_range(pfn, pfn + 1, ACR_FLAGS_NONE,
+					GFP_KERNEL)) {
+			clear_page(page_address(pfn_to_page(pfn)));
+			return pfn_to_page(pfn);
+		}
+	}
+
+	return NULL;
+}
+
 static __init int kho_init(void)
 {
 	struct kho_radix_tree *tree = &kho_out.radix_tree;
+	struct page *fdt_page;
 	const void *fdt = kho_get_fdt();
 	int err = 0;
 
@@ -1952,11 +1989,18 @@ static __init int kho_init(void)
 	if (err)
 		goto err_free_bootmem;
 
-	kho_out.fdt = kho_alloc_preserve(PAGE_SIZE);
-	if (IS_ERR(kho_out.fdt)) {
-		err = PTR_ERR(kho_out.fdt);
+	fdt_page = kho_alloc_early_page();
+	if (!fdt_page) {
+		err = -ENOMEM;
 		goto err_free_kho_radix_tree;
 	}
+
+	err = kho_preserve_pages(fdt_page, 1);
+	if (err) {
+		free_contig_range(page_to_pfn(fdt_page), 1);
+		goto err_free_kho_radix_tree;
+	}
+	kho_out.fdt = page_address(fdt_page);
 
 	kho_debugfs_init();
 	kho_out_debugfs_init(&kho_out.dbg);
@@ -2006,7 +2050,9 @@ static __init int kho_init(void)
 	return 0;
 
 err_free_fdt:
-	kho_unpreserve_free(kho_out.fdt);
+	fdt_page = virt_to_page(kho_out.fdt);
+	kho_unpreserve_pages(fdt_page, 1);
+	free_contig_range(page_to_pfn(fdt_page), 1);
 err_free_kho_radix_tree:
 	kho_radix_destroy_tree(tree);
 err_free_bootmem:
@@ -2086,7 +2132,7 @@ void __init kho_populate(phys_addr_t fdt_phys, u64 fdt_len,
 	int err;
 
 	/* Validate the input FDT */
-	fdt = early_memremap(fdt_phys, fdt_len);
+	fdt = kho_early_memremap(fdt_phys, fdt_len);
 	if (!fdt) {
 		pr_warn("setup: failed to memremap FDT (0x%llx)\n", fdt_phys);
 		goto report;
@@ -2108,7 +2154,7 @@ void __init kho_populate(phys_addr_t fdt_phys, u64 fdt_len,
 	if (!mem_map_phys)
 		goto unmap_fdt;
 
-	bootmem = early_memremap(bootmem_phys, bootmem_len);
+	bootmem = kho_early_memremap(bootmem_phys, bootmem_len);
 	if (!bootmem) {
 		pr_warn("setup: failed to memremap bootmem (phys=0x%llx, len=%lld)\n",
 			bootmem_phys, bootmem_len);
@@ -2153,9 +2199,9 @@ void __init kho_populate(phys_addr_t fdt_phys, u64 fdt_len,
 	pr_info("found kexec handover data.\n");
 
 unmap_bootmem:
-	early_memunmap(bootmem, bootmem_len);
+	kho_early_memunmap(bootmem, bootmem_len);
 unmap_fdt:
-	early_memunmap(fdt, fdt_len);
+	kho_early_memunmap(fdt, fdt_len);
 report:
 	if (!populated)
 		pr_warn("disabling KHO revival\n");
@@ -2182,7 +2228,7 @@ int kho_fill_kimage(struct kimage *image)
 		.mem = KEXEC_BUF_MEM_UNKNOWN,
 		.memsz = bootmem_size,
 		.buf_align = SZ_64K, /* Makes it easier to map */
-		.buf_max = ULONG_MAX,
+		.buf_max = KHO_EARLY_ADDR_MAX,
 		.top_down = true,
 	};
 	err = kexec_add_buffer(&bootmem);
