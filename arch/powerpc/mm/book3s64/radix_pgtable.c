@@ -54,7 +54,23 @@ static __ref void *early_alloc_pgtable(unsigned long size, int nid,
 	if (region_end)
 		max_addr = region_end;
 
+	/* Prefer the region being mapped. */
 	ptr = memblock_alloc_try_nid(size, size, min_addr, max_addr, nid);
+
+	/*
+	 * There may be no allocatable memory below region_end, e.g. with KHO,
+	 * where only the scratch areas can be used. Retry without the region
+	 * bounds. memblock already retries without the lower bound, so this
+	 * is only useful if an upper bound was given.
+	 */
+	if (!ptr && region_end) {
+		pr_info("%s: No memory in from=%pa max_addr=%pa, retrying without region bounds\n",
+			__func__, &min_addr, &max_addr);
+
+		min_addr = MEMBLOCK_LOW_LIMIT;
+		max_addr = MEMBLOCK_ALLOC_ANYWHERE;
+		ptr = memblock_alloc_try_nid(size, size, min_addr, max_addr, nid);
+	}
 
 	if (!ptr)
 		panic("%s: Failed to allocate %lu bytes align=0x%lx nid=%d from=%pa max_addr=%pa\n",
