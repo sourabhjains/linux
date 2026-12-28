@@ -108,6 +108,9 @@ static inline bool drmem_lmb_reserved(struct drmem_lmb *lmb)
 u64 drmem_lmb_memory_max(void);
 int walk_drmem_lmbs(struct device_node *dn, void *data,
 		    int (*func)(struct drmem_lmb *, const __be32 **, void *));
+unsigned int __init drmem_lmb_ranges(struct drmem_lmb *lmb, const __be32 **usm);
+void __init drmem_lmb_read_range(struct drmem_lmb *lmb, const __be32 **usm,
+				 u64 *base, u64 *size);
 int drmem_update_dt(void);
 
 #ifdef CONFIG_PPC_PSERIES

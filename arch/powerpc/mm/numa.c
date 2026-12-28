@@ -840,21 +840,6 @@ static unsigned long __init numa_enforce_memory_limit(unsigned long start,
 }
 
 /*
- * Reads the counter for a given entry in
- * linux,drconf-usable-memory property
- */
-static inline int __init read_usm_ranges(const __be32 **usm)
-{
-	/*
-	 * For each lmb in ibm,dynamic-memory a corresponding
-	 * entry in linux,drconf-usable-memory property contains
-	 * a counter followed by that many (base, size) duple.
-	 * read the counter from linux,drconf-usable-memory
-	 */
-	return read_n_cells(n_mem_size_cells, usm);
-}
-
-/*
  * Extract NUMA information from the ibm,dynamic-reconfiguration-memory
  * node.  This assumes n_mem_{addr,size}_cells have been set.
  */
@@ -862,36 +847,14 @@ static int __init numa_setup_drmem_lmb(struct drmem_lmb *lmb,
 					const __be32 **usm,
 					void *data)
 {
-	unsigned int ranges, is_kexec_kdump = 0;
-	unsigned long base, size, sz;
+	unsigned int ranges;
+	u64 base, size;
+	unsigned long sz;
 	int nid;
 
-	/*
-	 * Skip this block if the reserved bit is set in flags (0x80)
-	 * or if the block is not assigned to this partition (0x8)
-	 */
-	if ((lmb->flags & DRCONF_MEM_RESERVED)
-	    || !(lmb->flags & DRCONF_MEM_ASSIGNED))
-		return 0;
-
-	if (*usm)
-		is_kexec_kdump = 1;
-
-	base = lmb->base_addr;
-	size = drmem_lmb_size();
-	ranges = 1;
-
-	if (is_kexec_kdump) {
-		ranges = read_usm_ranges(usm);
-		if (!ranges) /* there are no (base, size) duple */
-			return 0;
-	}
-
-	do {
-		if (is_kexec_kdump) {
-			base = read_n_cells(n_mem_addr_cells, usm);
-			size = read_n_cells(n_mem_size_cells, usm);
-		}
+	ranges = drmem_lmb_ranges(lmb, usm);
+	while (ranges--) {
+		drmem_lmb_read_range(lmb, usm, &base, &size);
 
 		nid = get_nid_and_numa_distance(lmb);
 		fake_numa_create_new_node(((base + size) >> PAGE_SHIFT),
@@ -900,7 +863,7 @@ static int __init numa_setup_drmem_lmb(struct drmem_lmb *lmb,
 		sz = numa_enforce_memory_limit(base, size);
 		if (sz)
 			memblock_set_node(base, sz, &memblock.memory, nid);
-	} while (--ranges);
+	}
 
 	return 0;
 }

@@ -530,41 +530,12 @@ static int  __init early_init_drmem_lmb(struct drmem_lmb *lmb,
 					void *data)
 {
 	u64 base, size;
-	int is_kexec_kdump = 0, rngs;
+	unsigned int rngs;
 
-	base = lmb->base_addr;
-	size = drmem_lmb_size();
-	rngs = 1;
+	rngs = drmem_lmb_ranges(lmb, usm);
 
-	/*
-	 * Skip this block if the reserved bit is set in flags
-	 * or if the block is not assigned to this partition.
-	 */
-	if ((lmb->flags & DRCONF_MEM_RESERVED) ||
-	    !(lmb->flags & DRCONF_MEM_ASSIGNED))
-		return 0;
-
-	if (*usm)
-		is_kexec_kdump = 1;
-
-	if (is_kexec_kdump) {
-		/*
-		 * For each memblock in ibm,dynamic-memory, a
-		 * corresponding entry in linux,drconf-usable-memory
-		 * property contains a counter 'p' followed by 'p'
-		 * (base, size) duple. Now read the counter from
-		 * linux,drconf-usable-memory property
-		 */
-		rngs = dt_mem_next_cell(dt_root_size_cells, usm);
-		if (!rngs) /* there are no (base, size) duple */
-			return 0;
-	}
-
-	do {
-		if (is_kexec_kdump) {
-			base = dt_mem_next_cell(dt_root_addr_cells, usm);
-			size = dt_mem_next_cell(dt_root_size_cells, usm);
-		}
+	while(rngs--) {
+		drmem_lmb_read_range(lmb, usm, &base, &size);
 
 		if (iommu_is_off) {
 			if (base >= 0x80000000ul)
@@ -581,7 +552,7 @@ static int  __init early_init_drmem_lmb(struct drmem_lmb *lmb,
 
 		if (lmb->flags & DRCONF_MEM_HOTREMOVABLE)
 			memblock_mark_hotplug(base, size);
-	} while (--rngs);
+	}
 
 	return 0;
 }

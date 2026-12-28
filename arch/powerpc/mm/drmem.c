@@ -281,6 +281,46 @@ __walk_drmem_v2_lmbs(const __be32 *prop, const __be32 *usm, void *data,
 	return ret;
 }
 
+
+/*
+ * Return the number of memory ranges to process for this LMB, or 0 if
+ * there are none. In a kexec/kdump kernel this consumes the LMB's count
+ * from linux,drconf-usable-memory, and its pairs too if it is skipped.
+ */
+unsigned int __init drmem_lmb_ranges(struct drmem_lmb *lmb, const __be32 **usm)
+{
+	unsigned int ranges = 1;
+
+	if (*usm) {
+		ranges = of_read_number(*usm, n_root_size_cells);
+		*usm += n_root_size_cells;
+	}
+
+	if ((lmb->flags & DRCONF_MEM_RESERVED) || !(lmb->flags & DRCONF_MEM_ASSIGNED)) {
+		if (*usm)
+			*usm += ranges * (n_root_addr_cells + n_root_size_cells);
+		return 0;
+	}
+
+	return ranges;
+}
+
+/* Get the next range of an LMB, advancing 'usm' if it is in use */
+void __init drmem_lmb_read_range(struct drmem_lmb *lmb, const __be32 **usm,
+				 u64 *base, u64 *size)
+{
+	if (!*usm) {
+		*base = lmb->base_addr;
+		*size = drmem_lmb_size();
+		return;
+	}
+
+	*base = of_read_number(*usm, n_root_addr_cells);
+	*usm += n_root_addr_cells;
+	*size = of_read_number(*usm, n_root_size_cells);
+	*usm += n_root_size_cells;
+}
+
 #ifdef CONFIG_PPC_PSERIES
 int __init walk_drmem_lmbs_early(unsigned long node, void *data,
 		int (*func)(struct drmem_lmb *, const __be32 **, void *))
